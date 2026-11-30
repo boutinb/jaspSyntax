@@ -33,7 +33,7 @@ jobs:
       R_KEEP_PKG_SOURCE: yes
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v6
 
 # adapted from https://github.com/r-lib/actions/blob/v2/examples/check-standard.yaml
       - uses: r-lib/actions/setup-pandoc@v2
@@ -48,5 +48,19 @@ jobs:
         with:
           extra-packages: any::rcmdcheck
           needs: check
+
+      # R's own R_ext/Boolean.h (R 4.5) silences -Wfixed-enum-extension on Apple clang, a warning group the
+      # Apple clang of the macOS runner does not know. Its "unknown warning group" warning is in R's header, not in
+      # jaspSyntax, but R CMD check counts it as a significant install warning and the check then fails.
+      - name: Ignore unknown warning groups on macOS
+        if: runner.os == 'macOS'
+        run: |
+          makevars="$RUNNER_TEMP/Makevars"
+          for flags in CFLAGS CXXFLAGS CXX11FLAGS CXX14FLAGS CXX17FLAGS CXX20FLAGS CXX23FLAGS; do
+            echo "$flags += -Wno-unknown-warning-option" >> "$makevars"
+          done
+          cat "$makevars"
+          echo "R_MAKEVARS_USER=$makevars" >> "$GITHUB_ENV"
+        shell: bash
 
       - uses: r-lib/actions/check-r-package@v2
