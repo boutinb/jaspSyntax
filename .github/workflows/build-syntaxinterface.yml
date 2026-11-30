@@ -18,12 +18,13 @@ on:
         description: 'Release tag to upload assets to. Required: an existing release is overwritten, a new one is created. Development builds use v1.0.beta.<short jasp-desktop SHA>.'
         required: true
       update_configure:
-        description: 'Make this release the default of configure and configure.win on the branch the workflow runs on. auto = only when building jasp-desktop development (a JASP version built from a jasp-desktop tag must not become the default of development). The git tag of a full build always gets a configure that downloads its own release.'
+        description: 'Which branch gets this release as the default of configure and configure.win. auto = the branch the workflow runs on (development), only when building jasp-desktop development. yes = that branch anyway. release = a JASP release: merge the branch into master and raise its Version, so R-universe publishes it. no = none. The git tag of a full build always gets a configure that downloads its own release.'
         required: false
         type: choice
         options:
           - auto
           - 'yes'
+          - release
           - 'no'
         default: auto
       os_filter:
@@ -521,29 +522,36 @@ jobs:
           prerelease: false
           make_latest: false
 
-      # ---- Give the git tag (and with update_configure the branch) a configure that downloads this release ----
+
+      # ---- Give the git tag (and with update_configure a branch) a configure that downloads this release ----
       #
       # Installing jaspSyntax@<tag> (what jaspTools::setupJaspTools(jaspVersion = "<tag>") does) takes the R code and configure of the git tag.
       # When the release was created, the tag was put on whatever the default branch was then, whose configure
-      # downloads another release; so the tag is moved to a commit whose configure downloads this one. That commit is
-      # pushed to the branch too when this release becomes its default (update_configure): a development build. That commit
-      # also raises the Version in DESCRIPTION, so R-universe publishes a jaspSyntax that installers see as newer. A JASP
-      # version built from a jasp-desktop tag only gets it on its tag, so develoment keeps the development libraries.
+      # downloads another release; so the tag is moved to a commit whose configure downloads this one.
+      #
+      # Which branch gets that commit too (update_configure):
+      #   - a development build (auto with jasp-desktop development, or yes): the branch the workflow runs on, by default
+      #     development. jaspTools and the module unit tests install jaspSyntax development from GitHub.
+      #   - a JASP release (release): master, which R-universe builds. The branch the workflow runs on is merged into
+      #     master (a conflict, e.g. in configure, goes to that branch) and the Version in DESCRIPTION is raised, so
+      #     R-universe publishes a jaspSyntax that installers see as newer. The tag is put on that master commit.
+      # Neither: only the tag gets the commit.
 
       - name: Checkout jaspSyntax (to update configure)
-        if: needs.setup.outputs.full_build == 'true' || github.event.inputs.update_configure == 'yes'
+        if: needs.setup.outputs.full_build == 'true' || github.event.inputs.update_configure == 'yes' || github.event.inputs.update_configure == 'release'
         uses: actions/checkout@v6
         with:
           path: jaspSyntax
-          fetch-depth: 0   # full history, so the rebase below finds a merge base
+          fetch-depth: 0   # full history, so the rebase or merge below finds a merge base
 
       - name: Set release tag in configure and configure.win
-        if: needs.setup.outputs.full_build == 'true' || github.event.inputs.update_configure == 'yes'
+        if: needs.setup.outputs.full_build == 'true' || github.event.inputs.update_configure == 'yes' || github.event.inputs.update_configure == 'release'
         working-directory: jaspSyntax
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # auto (also when the input is missing): only a build of jasp-desktop development becomes the default.
-          UPDATE_BRANCH: ${{ github.event.inputs.update_configure == 'yes' || (github.event.inputs.update_configure != 'no' && (github.event.inputs.jasp_desktop_ref || 'development') == 'development') }}
+          REF_NAME: ${{ github.ref_name }}
+          # auto (also when the input is missing): only a build of jasp-desktop development updates the branch.
+          TARGET_BRANCH: ${{ github.event.inputs.update_configure == 'release' && 'master' || (github.event.inputs.update_configure == 'yes' || (github.event.inputs.update_configure != 'no' && (github.event.inputs.jasp_desktop_ref || 'development') == 'development')) && github.ref_name || '' }}
         run: |
           # configure fails without these, so never point it at a release that lacks them
           # (a single-OS build to a new tag only uploads one library).
@@ -558,29 +566,58 @@ jobs:
             fi
           done
 
-          for f in configure configure.win; do
-            sed -i -E 's/^(GITHUB_RELEASE_TAG="\$\{JASPSYNTAX_RELEASE_TAG:-)[^}]*(\}")$/\1'"$RELEASE_TAG"'\2/' "$f"
-            if ! grep -qxF "GITHUB_RELEASE_TAG=\"\${JASPSYNTAX_RELEASE_TAG:-$RELEASE_TAG}\"" "$f"; then
-              echo "::error::Could not find the GITHUB_RELEASE_TAG line in $f."
-              exit 1
-            fi
-          done
+          setReleaseTag() {
+            for f in configure configure.win; do
+              sed -i -E 's/^(GITHUB_RELEASE_TAG="\$\{JASPSYNTAX_RELEASE_TAG:-)[^}]*(\}")$/\1'"$RELEASE_TAG"'\2/' "$f"
+              if ! grep -qxF "GITHUB_RELEASE_TAG=\"\${JASPSYNTAX_RELEASE_TAG:-$RELEASE_TAG}\"" "$f"; then
+                echo "::error::Could not find the GITHUB_RELEASE_TAG line in $f."
+                exit 1
+              fi
+            done
+          }
 
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          setReleaseTag
+          CHANGED=false
           if git diff --quiet -- configure configure.win; then
-            echo "configure and configure.win already default to $RELEASE_TAG."
+            echo "configure and configure.win on $REF_NAME already default to $RELEASE_TAG."
           else
             git diff -- configure configure.win
             git commit -m "Update GitHub release tag to $RELEASE_TAG" -- configure configure.win
-            if [ "$UPDATE_BRANCH" = "true" ]; then
-              # The build takes long; the branch may have moved on in the meantime.
-              git pull --rebase origin "${{ github.ref_name }}"
+            CHANGED=true
+          fi
 
-              # Raise the last number of Version (after the rebase, so a Version change on the branch is built on):
-              # R-universe builds the default branch, and installers only replace a jaspSyntax with a higher version.
-              OLD_VERSION=$(sed -n -E 's/^Version:[[:space:]]*([0-9.-]+)[[:space:]]*$/\1/p' DESCRIPTION)
+          if [ "$TARGET_BRANCH" = "master" ]; then
+            # A JASP release: R-universe builds master.
+            git fetch origin master
+            if [ "$REF_NAME" != "master" ]; then
+              SOURCE=$(git rev-parse HEAD)
+              git checkout -B master origin/master
+              # The branch wins a conflict; master keeps what only master changed (such as its higher Version).
+              if ! git merge --no-ff -X theirs -m "Merge $REF_NAME into master for release $RELEASE_TAG" "$SOURCE"; then
+                git merge --abort || true
+                echo "::error::Could not merge $REF_NAME into master (a conflict -X theirs does not solve, e.g. a file deleted on one side). Merge it by hand and run this workflow from master."
+                exit 1
+              fi
+              # Normally a no-op: configure comes from the branch. Not when master had already changed it the same way.
+              setReleaseTag
+              if ! git diff --quiet -- configure configure.win; then
+                git commit -m "Update GitHub release tag to $RELEASE_TAG" -- configure configure.win
+              fi
+            else
+              git pull --rebase origin master
+            fi
+
+            if git diff --quiet origin/master HEAD; then
+              echo "master already has the jaspSyntax of $RELEASE_TAG."
+              git reset -q --hard origin/master   # tag master itself, not an unpushed merge with the same content
+            else
+              # Raise the last number of Version: installers only replace a jaspSyntax with a higher version.
+              # From the higher of both: the merge may have taken a Version of the branch that is lower than master's.
+              OLD_VERSION=$( { sed -n -E 's/^Version:[[:space:]]*([0-9.-]+)[[:space:]]*$/\1/p' DESCRIPTION
+                               git show origin/master:DESCRIPTION | sed -n -E 's/^Version:[[:space:]]*([0-9.-]+)[[:space:]]*$/\1/p'; } | sort -V | tail -n 1)
               if [ -z "$OLD_VERSION" ]; then
                 echo "::error::Could not find the Version in DESCRIPTION."
                 exit 1
@@ -588,14 +625,18 @@ jobs:
               NEW_VERSION=$(awk -v v="$OLD_VERSION" 'BEGIN { n = split(v, p, /[.-]/); seps = v; gsub(/[0-9]+/, "", seps)
                                                           p[n]++; out = p[1]; for (i = 2; i <= n; i++) out = out substr(seps, i - 1, 1) p[i]; print out }')
               sed -i -E "s/^Version:.*$/Version: $NEW_VERSION/" DESCRIPTION
-              git commit --amend -m "Update GitHub release tag to $RELEASE_TAG, version $NEW_VERSION" -- configure configure.win DESCRIPTION
+              git commit -m "jaspSyntax of release $RELEASE_TAG, version $NEW_VERSION" -- DESCRIPTION
               echo "Version $OLD_VERSION -> $NEW_VERSION."
-
-              git push origin "HEAD:${{ github.ref_name }}"
-              echo "configure on ${{ github.ref_name }} now defaults to $RELEASE_TAG."
-            else
-              echo "configure on ${{ github.ref_name }} keeps its default; only the tag $RELEASE_TAG gets this commit."
+              git push origin HEAD:master
+              echo "master (R-universe) now has the jaspSyntax of $RELEASE_TAG."
             fi
+          elif [ -n "$TARGET_BRANCH" ] && [ "$CHANGED" = "true" ]; then
+            # The build takes long; the branch may have moved on in the meantime.
+            git pull --rebase origin "$TARGET_BRANCH"
+            git push origin "HEAD:$TARGET_BRANCH"
+            echo "configure on $TARGET_BRANCH now defaults to $RELEASE_TAG."
+          elif [ -z "$TARGET_BRANCH" ]; then
+            echo "No branch gets $RELEASE_TAG as its default; only the tag gets this commit."
           fi
 
           # The release stays attached to the tag name.
