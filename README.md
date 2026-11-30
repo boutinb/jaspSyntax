@@ -36,16 +36,28 @@ libraries of an existing one.
 
 Every full build points `configure` at the new release on the git tag of that
 release, so `jasp-stats/jaspSyntax@<tag>` gives R code and libraries that belong
-together. A build of jasp-desktop `development` also makes it the default of
-`configure` on the branch the workflow runs on (`update_configure: auto`; `yes`
-or `no` override that). The installed package records the jasp-desktop commit
-the library was built from (`nativeBridgeProvenance()`).
+together. The installed package records the jasp-desktop commit the library was
+built from (`nativeBridgeProvenance()`).
 
-For a JASP version that module unit tests should run against (e.g. `v0.99.1`),
-run the workflow with `jasp_desktop_ref` set to the jasp-desktop tag of that
-version and `release_tag` set to the same name. Run it from `master`, or from a
-`release/<version>` branch when the R code of master no longer fits that
-version. `master` keeps downloading the development libraries.
+The two branches follow JASP:
+
+- `development` (the default branch) goes with jasp-desktop `development`. A
+  build of jasp-desktop `development`, run from this branch, makes the new
+  release the default of its `configure` (`update_configure: auto`; `yes` or
+  `no` override that). jaspTools and the module unit tests install jaspSyntax
+  from here (`jasp-stats/jaspSyntax@development`).
+- `master` goes with the current JASP release; R-universe builds it, so
+  `install.packages("jaspSyntax", repos = "https://jasp-stats.r-universe.dev")`
+  gives the jaspSyntax of that release. It only changes when JASP is released.
+
+When JASP is released, run the workflow from `development` with
+`jasp_desktop_ref` set to the jasp-desktop tag of that version, `release_tag`
+set to the same name (e.g. `v0.99.1`) and `update_configure: release`. The
+workflow merges `development` (with a `configure` that downloads this release)
+into `master`, a conflict going to `development`, raises the Version so
+R-universe publishes it, and puts the tag on that `master` commit. When the R
+code of `development` no longer fits that version, run it from a
+`release/<version>` branch instead.
 
 `jaspTools::setupJaspTools(jaspVersion = "<tag>")` installs jaspSyntax at that
 tag and takes the html files and data sets from that jasp-desktop commit.

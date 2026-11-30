@@ -3,10 +3,12 @@ on:
     paths: ['**.R', '**.svg', '**.Rd', 'DESCRIPTION', 'NAMESPACE', '.github/workflows/rcmdcheck.yml']
     branches:
       - master
+      - development
   pull_request:
     paths: ['**.R', '**.svg', '**.Rd', 'DESCRIPTION', 'NAMESPACE', '.github/workflows/rcmdcheck.yml']
     branches:
       - master
+      - development
 
 permissions:
   contents: read
