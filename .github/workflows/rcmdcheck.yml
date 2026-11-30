@@ -61,6 +61,8 @@ jobs:
           done
           cat "$makevars"
           echo "R_MAKEVARS_USER=$makevars" >> "$GITHUB_ENV"
+          # Otherwise "checking compilation flags used" warns about this flag, which only this runner sets
+          echo "_R_CHECK_COMPILATION_FLAGS_KNOWN_=-Wno-unknown-warning-option" >> "$GITHUB_ENV"
         shell: bash
 
       - uses: r-lib/actions/check-r-package@v2
