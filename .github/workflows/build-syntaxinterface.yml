@@ -18,7 +18,7 @@ on:
         description: 'Release tag to upload assets to. Required: an existing release is overwritten, a new one is created. Development builds use v1.0.beta.<short jasp-desktop SHA>.'
         required: true
       update_configure:
-        description: 'Make this release the default of configure and configure.win on the branch the workflow runs on. auto = only when building jasp-desktop development (a JASP version built from a jasp-desktop tag must not become the default of master). The git tag of a full build always gets a configure that downloads its own release.'
+        description: 'Make this release the default of configure and configure.win on the branch the workflow runs on. auto = only when building jasp-desktop development (a JASP version built from a jasp-desktop tag must not become the default of development). The git tag of a full build always gets a configure that downloads its own release.'
         required: false
         type: choice
         options:
@@ -528,7 +528,7 @@ jobs:
       # downloads another release; so the tag is moved to a commit whose configure downloads this one. That commit is
       # pushed to the branch too when this release becomes its default (update_configure): a development build. That commit
       # also raises the Version in DESCRIPTION, so R-universe publishes a jaspSyntax that installers see as newer. A JASP
-      # version built from a jasp-desktop tag only gets it on its tag, so master keeps the development libraries.
+      # version built from a jasp-desktop tag only gets it on its tag, so develoment keeps the development libraries.
 
       - name: Checkout jaspSyntax (to update configure)
         if: needs.setup.outputs.full_build == 'true' || github.event.inputs.update_configure == 'yes'
