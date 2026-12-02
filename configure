@@ -38,14 +38,17 @@ downloadFile() {
 
 	if command -v curl >/dev/null 2>&1; then
 		echo "Downloading ${_dl_url}"
-		curl --fail --silent --location --output "${_dl_output}" "${_dl_url}"
+		# --show-error: say why a download failed (HTTP status, DNS, ...) instead of failing silently;
+		# --retry: a transient error (timeout, 429, 5xx) should not fail the whole installation
+		curl --fail --silent --show-error --location --retry 3 --retry-delay 2 --output "${_dl_output}" "${_dl_url}"
 		_dl_success=$?
+		[ "${_dl_success}" -eq "0" ] || echo "curl failed with exit code ${_dl_success}"
 	fi
 
 	if [ "${_dl_success}" -ne "0" ]; then
 		if command -v wget >/dev/null 2>&1; then
 			echo "Trying wget for ${_dl_url}"
-			wget --quiet -O "${_dl_output}" "${_dl_url}"
+			wget --no-verbose --tries=3 -O "${_dl_output}" "${_dl_url}"
 			_dl_success=$?
 		fi
 	fi
