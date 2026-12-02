@@ -1,11 +1,12 @@
 on:
   push:
-    paths: ['**.R', '**.svg', '**.Rd', 'DESCRIPTION', 'NAMESPACE', '.github/workflows/rcmdcheck.yml']
+    # Everything R CMD check builds or runs, the tests (testthat.R, its fixtures) included. Keep both lists the same.
+    paths: ['R/**', 'src/**', 'tests/**', 'man/**', 'tools/**', 'configure', 'configure.win', 'DESCRIPTION', 'NAMESPACE', '.Rbuildignore', '.github/workflows/rcmdcheck.yml']
     branches:
       - master
       - development
   pull_request:
-    paths: ['**.R', '**.svg', '**.Rd', 'DESCRIPTION', 'NAMESPACE', '.github/workflows/rcmdcheck.yml']
+    paths: ['R/**', 'src/**', 'tests/**', 'man/**', 'tools/**', 'configure', 'configure.win', 'DESCRIPTION', 'NAMESPACE', '.Rbuildignore', '.github/workflows/rcmdcheck.yml']
     branches:
       - master
       - development
