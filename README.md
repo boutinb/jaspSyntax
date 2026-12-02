@@ -31,8 +31,10 @@ The native library comes from a GitHub release of this repository, built by the
 `Build SyntaxInterface Libraries` workflow from a jasp-desktop ref. `configure`
 downloads the release named in its `GITHUB_RELEASE_TAG` line; set the
 `JASPSYNTAX_RELEASE_TAG` environment variable to install with another one.
-The workflow needs `release_tag`: it creates that release, or overwrites the
-libraries of an existing one.
+The workflow uploads to `release_tag`: it creates that release, or overwrites
+the libraries of an existing one. Left empty, it is the jasp-desktop tag when
+`jasp_desktop_ref` is one, else `v<JASP version>.<short jasp-desktop SHA>`,
+with `beta.` before the SHA for `development` (e.g. `v1.0.beta.3af0454`).
 
 Every full build points `configure` at the new release on the git tag of that
 release, so `jasp-stats/jaspSyntax@<tag>` gives R code and libraries that belong
@@ -43,7 +45,7 @@ the library was built from (`nativeBridgeProvenance()`).
 
 For a JASP version that module unit tests should run against (e.g. `v0.99.1`),
 run the workflow with `jasp_desktop_ref` set to the jasp-desktop tag of that
-version and `release_tag` set to the same name. Run it from `master`, or from a
+version (`release_tag` then defaults to the same name). Run it from `master`, or from a
 `release/<version>` branch when the R code of master no longer fits that
 version. `master` keeps downloading the development libraries.
 
