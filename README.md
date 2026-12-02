@@ -31,8 +31,10 @@ The native library comes from a GitHub release of this repository, built by the
 `Build SyntaxInterface Libraries` workflow from a jasp-desktop ref. `configure`
 downloads the release named in its `GITHUB_RELEASE_TAG` line; set the
 `JASPSYNTAX_RELEASE_TAG` environment variable to install with another one.
-The workflow needs `release_tag`: it creates that release, or overwrites the
-libraries of an existing one.
+The workflow uploads to `release_tag`: it creates that release, or overwrites
+the libraries of an existing one. Left empty, it is the jasp-desktop tag when
+`jasp_desktop_ref` is one, else `v<JASP version>.<short jasp-desktop SHA>`,
+with `beta.` before the SHA for `development` (e.g. `v1.0.beta.3af0454`).
 
 Every full build points `configure` at the new release on the git tag of that
 release, so `jasp-stats/jaspSyntax@<tag>` gives R code and libraries that belong
@@ -51,8 +53,8 @@ The two branches follow JASP:
   gives the jaspSyntax of that release. It only changes when JASP is released.
 
 When JASP is released, run the workflow from `development` with
-`jasp_desktop_ref` set to the jasp-desktop tag of that version, `release_tag`
-set to the same name (e.g. `v0.99.1`) and `update_configure: release`. The
+`jasp_desktop_ref` set to the jasp-desktop tag of that version (e.g. `v0.99.1`;
+`release_tag` then defaults to the same name) and `update_configure: release`. The
 workflow merges `development` (with a `configure` that downloads this release)
 into `master`, a conflict going to `development`, raises the Version so
 R-universe publishes it, and puts the tag on that `master` commit. When the R

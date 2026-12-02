@@ -3,7 +3,7 @@
 # The configure script in jaspSyntax downloads these binaries during
 # `install.packages()`. R-universe also uses this when building the package.
 #
-# Trigger: manual dispatch only. release_tag is required, so a schedule would need to name a release itself.
+# Trigger: manual dispatch only.
 
 name: Build SyntaxInterface Libraries
 
@@ -15,8 +15,9 @@ on:
         required: false
         default: 'development'
       release_tag:
-        description: 'Release tag to upload assets to. Required: an existing release is overwritten, a new one is created. Development builds use v1.0.beta.<short jasp-desktop SHA>.'
-        required: true
+        description: 'Release tag to upload assets to: an existing release is overwritten, a new one is created. Empty = the jasp-desktop tag when jasp_desktop_ref is one, else v<JASP version>[.beta].<short jasp-desktop SHA> (beta for development, e.g. v1.0.beta.3af0454).'
+        required: false
+        default: ''
       update_configure:
         description: 'Which branch gets this release as the default of configure and configure.win. auto = the branch the workflow runs on (development), only when building jasp-desktop development. yes = that branch anyway. release = a JASP release: merge the branch into master and raise its Version, so R-universe publishes it. no = none. The git tag of a full build always gets a configure that downloads its own release.'
         required: false
@@ -51,7 +52,7 @@ concurrency:
 env:
   JASP_DESKTOP_REPO: ${{ github.repository_owner }}/jasp-desktop
   JASP_DESKTOP_REF: ${{ github.event.inputs.jasp_desktop_ref || 'development' }}
-  # Checked in the setup job.
+  # Checked, or derived from jasp-desktop when empty, in the setup job.
   RELEASE_TAG_INPUT: ${{ github.event.inputs.release_tag }}
   QT_VERSION: '6.10.2'
   QT_SUBMODULES: 'qtbase,qtdeclarative,qtshadertools'
@@ -78,15 +79,43 @@ jobs:
       matrix:      ${{ steps.set-matrix.outputs.matrix }}
       full_build:  ${{ steps.set-matrix.outputs.full_build }}
       release_tag: ${{ steps.release-tag.outputs.release_tag }}
+      jasp_desktop_sha: ${{ steps.release-tag.outputs.jasp_desktop_sha }}
     steps:
       - id: release-tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="$RELEASE_TAG_INPUT"
-          # No default: falling back to the most recent release once overwrote the development
-          # release with a build of another jasp-desktop branch.
-          if [ -z "$TAG" ]; then
-            echo "::error::No release_tag given. Name the release to upload to; an existing one is overwritten."
+          # The build jobs check out this commit, so the libraries are built from the commit the tag names
+          # even when the branch moves on while the workflow runs.
+          SHA=$(gh api "repos/$JASP_DESKTOP_REPO/commits/$JASP_DESKTOP_REF" -q .sha 2> /dev/null) || SHA=""
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::jasp_desktop_ref '$JASP_DESKTOP_REF' is no branch, tag or commit of $JASP_DESKTOP_REPO."
             exit 1
+          fi
+          echo "jasp_desktop_sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "jasp-desktop $JASP_DESKTOP_REF is at $SHA."
+
+          TAG="$RELEASE_TAG_INPUT"
+          # The default is derived from the jasp-desktop commit, never taken from the most recent release:
+          # that once overwrote the development release with a build of another jasp-desktop branch.
+          if [ -z "$TAG" ]; then
+            if gh api "repos/$JASP_DESKTOP_REPO/git/ref/tags/$JASP_DESKTOP_REF" > /dev/null 2>&1; then
+              # A JASP version: jaspTools::setupJaspTools(jaspVersion = "<tag>") expects the jasp-desktop tag name.
+              TAG="$JASP_DESKTOP_REF"
+            else
+              # VERSION of project() in CMakeLists.txt, without trailing .0 beyond <major>.<minor> (1.0.0.0 -> 1.0).
+              VERSION=$(gh api -H "Accept: application/vnd.github.raw" "repos/$JASP_DESKTOP_REPO/contents/CMakeLists.txt?ref=$SHA" \
+                          | sed -n -E 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+(\.[0-9]+)*).*$/\1/p' | head -n 1)
+              if [ -z "$VERSION" ]; then
+                echo "::error::Could not find the JASP version in CMakeLists.txt of jasp-desktop $JASP_DESKTOP_REF; give a release_tag."
+                exit 1
+              fi
+              while [[ "$VERSION" == *.*.* && "$VERSION" == *.0 ]]; do VERSION="${VERSION%.0}"; done
+              BETA=""
+              [ "$JASP_DESKTOP_REF" = "development" ] && BETA="beta."
+              TAG="v${VERSION}.${BETA}${SHA:0:7}"
+            fi
+            echo "No release_tag given, using $TAG."
           fi
           # The tag ends up in a sed replacement and a commit message.
           if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
@@ -279,7 +308,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: ${{ env.JASP_DESKTOP_REPO }}
-          ref: ${{ env.JASP_DESKTOP_REF }}
+          ref: ${{ needs.setup.outputs.jasp_desktop_sha }}
           path: jasp-desktop
           token: ${{ secrets.GITHUB_TOKEN }}
 
