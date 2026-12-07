@@ -169,17 +169,26 @@
 }
 
 .bridgeSubprocessRunner <- function() {
+  # The warnings of the call (e.g. what an upgrade of the options had to say) are given back with its result:
+  # .runBridgeSubprocess gives them again in the calling R session.
   runner <- function(target, input, packageSpec, loadPackage, resultPath) {
+    warnings <- character()
     result <- tryCatch(
-      {
-        loadPackage(packageSpec)
-        do.call(getNamespace("jaspSyntax")[[target]], input)
-      },
+      withCallingHandlers(
+        {
+          loadPackage(packageSpec)
+          do.call(getNamespace("jaspSyntax")[[target]], input)
+        },
+        warning = function(w) {
+          warnings <<- c(warnings, conditionMessage(w))
+          invokeRestart("muffleWarning")
+        }
+      ),
       error = function(e) {
         structure(list(message = conditionMessage(e)), class = "jaspSyntax_subprocess_error")
       }
     )
-    saveRDS(result, resultPath)
+    saveRDS(list(result = result, warnings = warnings), resultPath)
     invisible(NULL)
   }
   environment(runner) <- baseenv()
@@ -234,8 +243,11 @@
 
   output <- .readBridgeSubprocessOutput(stdoutPath, stderrPath)
   outputSuffix <- .bridgeSubprocessOutputSuffix(output)
+  warnings <- character()
   result <- if (file.exists(resultPath)) {
-    readRDS(resultPath)
+    saved    <- readRDS(resultPath)
+    warnings <- saved$warnings
+    saved$result
   } else {
     message <- if (!is.null(launchError)) {
       conditionMessage(launchError)
@@ -253,6 +265,9 @@
       call. = FALSE
     )
   }
+
+  for (w in warnings)
+    warning(w, call. = FALSE)
 
   result
 }

@@ -299,6 +299,72 @@ static void warnUpgradeMsgs(const Json::Value & status)
 				Rcpp::warning("%s", ((optionName.empty() ? "" : optionName + ": ") + msg.asString()).c_str());
 }
 
+// The messages of the form are HTML, for the controls of JASP ("&#8805; 1"): R shows them as plain text. "≥" and "≤"
+// are written as R writes them (">=", "<="): a non-UTF-8 R session cannot show them otherwise.
+static std::string htmlToText(const std::string & html)
+{
+	std::string text;
+
+	for (size_t i = 0; i < html.size(); i++)
+	{
+		size_t end = html[i] == '&' ? html.find(';', i) : std::string::npos;
+
+		if (end == std::string::npos || end - i > 10)
+		{
+			text += html[i];
+			continue;
+		}
+
+		const std::string	entity		= html.substr(i + 1, end - i - 1);
+		unsigned long		codePoint	= 0;
+
+		if		(entity == "lt")									{ text += "<";	i = end; continue; }
+		else if (entity == "gt")									{ text += ">";	i = end; continue; }
+		else if (entity == "amp")									{ text += "&";	i = end; continue; }
+		else if (entity == "quot")									{ text += "\"";	i = end; continue; }
+		else if (entity == "#8805" || entity == "ge")				{ text += ">=";	i = end; continue; }
+		else if (entity == "#8804" || entity == "le")				{ text += "<=";	i = end; continue; }
+		else if (entity.size() > 1 && entity[0] == '#' && std::all_of(entity.begin() + 1, entity.end(), ::isdigit))
+			codePoint = std::stoul(entity.substr(1));
+
+		if (codePoint == 0 || codePoint > 0x10FFFF)
+		{
+			text += html[i];
+			continue;
+		}
+
+		// UTF-8 of any other code point
+		if (codePoint < 0x80)			text += char(codePoint);
+		else if (codePoint < 0x800)		{ text += char(0xC0 | (codePoint >> 6));	text += char(0x80 | (codePoint & 0x3F)); }
+		else if (codePoint < 0x10000)	{ text += char(0xE0 | (codePoint >> 12));	text += char(0x80 | ((codePoint >> 6) & 0x3F));		text += char(0x80 | (codePoint & 0x3F)); }
+		else							{ text += char(0xF0 | (codePoint >> 18));	text += char(0x80 | ((codePoint >> 12) & 0x3F));	text += char(0x80 | ((codePoint >> 6) & 0x3F)); text += char(0x80 | (codePoint & 0x3F)); }
+
+		i = end;
+	}
+
+	return text;
+}
+
+// When no run follows (loadQmlAndParseFormOptions, the R syntax), the constraints of the controls (min, max...) do not
+// fail the parse: they may depend on data that is not loaded, and the run checks them with its data. What they said is
+// status["constraintErrors"]: a warning, as the options were parsed but would not be accepted by a run as they are.
+static void warnConstraintErrors(const Json::Value & status)
+{
+	if (!status.isMember("constraintErrors") || !status["constraintErrors"].isString())
+		return;
+
+	const std::string constraintErrors = htmlToText(status["constraintErrors"].asString());
+
+	if (constraintErrors.empty())
+		return;
+
+	// The text is UTF-8: Rcpp::warning would give it to R in the native encoding, which mangles any non-ASCII character
+	const std::string	message = "The options do not meet the constraints of the form (the analysis checks them again when it runs, with its data): " + constraintErrors;
+	Rcpp::Function		warning("warning");
+
+	warning(Rcpp::String(message, CE_UTF8), Rcpp::Named("call.") = false);
+}
+
 // [[Rcpp::export]]
 String loadQmlAndParseOptions(String moduleName, String analysisName, String qmlFile, String options, String version, bool preloadData)
 {
@@ -353,6 +419,7 @@ String loadQmlAndParseFormOptions(String moduleName, String analysisName, String
 	}
 
 	warnUpgradeMsgs(status);
+	warnConstraintErrors(status);
 
 	static std::string result;
 	result = status["options"].toStyledString();
@@ -384,6 +451,7 @@ String generateAnalysisSyntaxNative(String moduleName, String analysisName, Stri
 	}
 
 	warnUpgradeMsgs(status);
+	warnConstraintErrors(status);
 
 	static std::string result;
 	result = status["syntax"].asString();
